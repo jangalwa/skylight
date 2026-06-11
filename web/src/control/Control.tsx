@@ -213,6 +213,9 @@ export function Control() {
           <Row label="Moon">
             <Toggle value={cfg.showMoon} onChange={(v) => set({ showMoon: v })} />
           </Row>
+          <Row label="Planets">
+            <Toggle value={cfg.showPlanets} onChange={(v) => set({ showPlanets: v })} />
+          </Row>
           <Row label="Satellites & ISS">
             <Toggle value={cfg.showSatellites} onChange={(v) => set({ showSatellites: v })} />
           </Row>

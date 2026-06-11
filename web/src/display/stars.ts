@@ -72,3 +72,23 @@ export const ASTERISMS: [string, string][] = [
   ["segin", "ruchbah"], ["ruchbah", "navi"], ["navi", "schedar"],
   ["schedar", "caph"],
 ];
+
+export interface AsterismGroup {
+  name: string;
+  starIds: string[];
+}
+
+export const ASTERISM_GROUPS: AsterismGroup[] = [
+  {
+    name: "Orion",
+    starIds: ["betelgeuse", "bellatrix", "alnitak", "alnilam", "mintaka", "saiph", "rigel"],
+  },
+  {
+    name: "Big Dipper",
+    starIds: ["dubhe", "merak", "phecda", "megrez", "alioth", "mizar", "alkaid"],
+  },
+  {
+    name: "Cassiopeia",
+    starIds: ["segin", "ruchbah", "navi", "schedar", "caph"],
+  },
+];

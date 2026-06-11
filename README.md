@@ -100,6 +100,17 @@ Set your location in the control panel area is coming; for now set `centerLat` /
 
 ### With a radio (locally)
 
+macOS:
+
+```bash
+brew install librtlsdr dump1090-fa
+rtl_test -t
+LAT=37.393435 LON=-121.966056 scripts/run-dump1090-macos.sh  # serves aircraft.json on :8080
+DATA_SOURCE=radio pnpm dev
+```
+
+Fedora:
+
 ```bash
 scripts/install-rtlsdr-fedora.sh    # rtl-sdr-blog driver + blacklist DVB-T (Fedora; see script for Debian)
 scripts/run-dump1090-local.sh       # decode + serve aircraft.json on :8080
@@ -185,3 +196,6 @@ RTL-SDR ──USB──> dump1090-fa ──> aircraft.json (:8080)
 ## License
 
 [MIT](LICENSE) — be excellent, point it at the sky.
+
+This copy is based on [cpaczek/skylight](https://github.com/cpaczek/skylight),
+originally published under the MIT License.

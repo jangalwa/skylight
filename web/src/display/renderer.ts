@@ -26,7 +26,7 @@ import {
 import { AIRPORTS } from "./airports.js";
 import { classifyGlyph, drawAircraftGlyph, GLYPH_SCALE } from "./aircraftGlyph.js";
 import { computeSky, type Sky, type Tle } from "./celestial.js";
-import { ASTERISMS } from "./stars.js";
+import { ASTERISM_GROUPS, ASTERISMS } from "./stars.js";
 
 /** How far in the past we render, ms. Just over the ~1 Hz fix interval. */
 const RENDER_DELAY_MS = 1150;
@@ -91,6 +91,15 @@ interface Visible {
   emergency: boolean;
 }
 
+interface SkyLabel {
+  p: Point;
+  text: string;
+  alpha: number;
+  color: string;
+  priority: number;
+  align?: CanvasTextAlign;
+}
+
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private tracks = new Map<string, Track>();
@@ -107,9 +116,10 @@ export class Renderer {
 
   // Sky layer state.
   private tles: Tle[] = [];
-  private sky: Sky = { stars: [], sats: [] };
+  private sky: Sky = { planets: [], stars: [], sats: [] };
   private skyComputedAt = 0;
   private skyOffsetUsed = NaN;
+  private skyLabels: SkyLabel[] = [];
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -246,6 +256,7 @@ export class Renderer {
 
     ctx.fillStyle = cfg.palette.bg;
     ctx.fillRect(0, 0, this.w, this.h);
+    this.placedBoxes = [];
 
     const pxPerM = pxPerMeter(this.w, this.h, cfg.radiusMiles);
     const proj: ProjOpts = {
@@ -474,9 +485,9 @@ export class Renderer {
 
   // --- sky layer (sun / moon / stars / satellites) ---
   private updateSky(cfg: Config, now: number): void {
-    const want = cfg.showStars || cfg.showSun || cfg.showMoon || cfg.showSatellites;
+    const want = cfg.showStars || cfg.showSun || cfg.showMoon || cfg.showPlanets || cfg.showSatellites;
     if (!want) {
-      this.sky = { stars: [], sats: [] };
+      this.sky = { planets: [], stars: [], sats: [] };
       return;
     }
     if (now - this.skyComputedAt < 300 && this.skyOffsetUsed === cfg.skyTimeOffsetMin) return;
@@ -486,6 +497,7 @@ export class Renderer {
     this.sky = computeSky(date, cfg.centerLat, cfg.centerLon, {
       sun: cfg.showSun,
       moon: cfg.showMoon,
+      planets: cfg.showPlanets,
       stars: cfg.showStars,
       satellites: cfg.showSatellites,
       magLimit: cfg.starMagLimit,
@@ -504,6 +516,7 @@ export class Renderer {
   private drawSky(cfg: Config, proj: ProjOpts): void {
     const ctx = this.ctx;
     const b = cfg.brightness;
+    this.skyLabels = [];
 
     // Asterism lines (faint) — need star screen points by id.
     if (cfg.showStars && this.sky.stars.length) {
@@ -512,7 +525,7 @@ export class Renderer {
         if (s.id) pts.set(s.id, this.projectSky(s.az, s.alt, cfg, proj));
       }
       ctx.save();
-      ctx.strokeStyle = `rgba(150,170,220,${0.14 * b})`;
+      ctx.strokeStyle = `rgba(160,184,245,${0.22 * b})`;
       ctx.lineWidth = 1;
       for (const [a, c] of ASTERISMS) {
         const pa = pts.get(a);
@@ -526,23 +539,48 @@ export class Renderer {
       }
       ctx.restore();
 
+      for (const group of ASTERISM_GROUPS) {
+        const visible = group.starIds.map((id) => pts.get(id)).filter((p): p is Point => !!p);
+        if (visible.length < Math.max(2, Math.ceil(group.starIds.length * 0.45))) continue;
+        const p = visible.reduce(
+          (acc, cur) => ({ x: acc.x + cur.x / visible.length, y: acc.y + cur.y / visible.length }),
+          { x: 0, y: 0 },
+        );
+        this.queueSkyLabel(p, group.name, 0.56 * b, "#93A7DD", 4, "center");
+      }
+
       // Stars themselves, sized + twinkling by magnitude.
       for (const s of this.sky.stars) {
         const p = pts.get(s.id!)!;
         const mag = s.mag ?? 2;
-        const size = Math.max(0.6, 2.6 - mag * 0.7);
-        const tw = 0.78 + 0.22 * Math.sin(this.frameT * 3 + s.az);
-        const a = clamp01((2.8 - mag) / 3) * b * tw;
+        const size = Math.max(0.9, 3.2 - mag * 0.72);
+        const tw = 0.82 + 0.18 * Math.sin(this.frameT * 3 + s.az);
+        const a = clamp01((3.35 - mag) / 3.2) * b * tw;
         ctx.beginPath();
         ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(214,224,255,${a})`;
-        if (mag < 0.6) {
-          ctx.shadowColor = `rgba(200,215,255,${a})`;
-          ctx.shadowBlur = size * 3;
+        if (mag < 1.2) {
+          ctx.shadowColor = `rgba(205,220,255,${a})`;
+          ctx.shadowBlur = size * 4;
         }
         ctx.fill();
         ctx.shadowBlur = 0;
-        if (mag < 0.3 && s.name) this.skyLabel(p, s.name, cfg, 0.5 * b);
+        if (mag < 0.9 && s.name) this.queueSkyLabel(p, s.name, 0.62 * b, "#AEB6C6", 2.5 - mag);
+      }
+    }
+
+    if (cfg.showPlanets && this.sky.planets.length) {
+      for (const planet of this.sky.planets) {
+        const p = this.projectSky(planet.az, planet.alt, cfg, proj);
+        const bright = planet.name === "Venus" || planet.name === "Jupiter";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, bright ? 3.6 : 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,224,168,${(bright ? 0.98 : 0.82) * b})`;
+        ctx.shadowColor = `rgba(255,210,150,${0.75 * b})`;
+        ctx.shadowBlur = bright ? 11 : 7;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        if (planet.name) this.queueSkyLabel(p, planet.name, 0.82 * b, "#FFDFA8", bright ? 6 : 5);
       }
     }
 
@@ -568,9 +606,10 @@ export class Renderer {
         }
         ctx.fill();
         ctx.shadowBlur = 0;
-        if (iss) this.skyLabel({ x: p.x + 6, y: p.y - 6 }, "ISS", cfg, 0.9 * b, "#8CFFD6");
+        if (iss) this.queueSkyLabel(p, "ISS", 0.9 * b, "#8CFFD6", 7);
       }
     }
+    this.drawSkyLabels(cfg);
   }
 
   private drawSun(p: Point, b: number): void {
@@ -621,21 +660,121 @@ export class Renderer {
     ctx.restore();
   }
 
-  private skyLabel(p: Point, text: string, cfg: Config, alpha: number, color = "#AEB6C6"): void {
+  private queueSkyLabel(
+    p: Point,
+    text: string,
+    alpha: number,
+    color: string,
+    priority: number,
+    align: CanvasTextAlign = "left",
+  ): void {
+    this.skyLabels.push({ p, text, alpha, color, priority, align });
+  }
+
+  private measureSkyLabel(cfg: Config, text: string): { w: number; h: number } {
+    const ctx = this.ctx;
+    ctx.font = `300 10px ${cfg.fonts.label}`;
+    try {
+      ctx.letterSpacing = "1px";
+    } catch {
+      /* noop */
+    }
+    const w = ctx.measureText(text).width + 2;
+    try {
+      ctx.letterSpacing = "0px";
+    } catch {
+      /* noop */
+    }
+    return { w, h: 12 };
+  }
+
+  private drawSkyLabels(cfg: Config): void {
+    const labels = [...this.skyLabels]
+      .filter((l) => l.alpha > 0.08)
+      .sort((a, b) => b.priority - a.priority || b.alpha - a.alpha);
+    for (const label of labels) {
+      const placed = this.placeSkyLabel(cfg, label);
+      if (placed) this.skyLabel(placed.p, label.text, cfg, label.alpha, label.color, placed.align);
+    }
+    this.skyLabels = [];
+  }
+
+  private placeSkyLabel(
+    cfg: Config,
+    label: SkyLabel,
+  ): { p: Point; align: CanvasTextAlign } | null {
+    const { w, h } = this.measureSkyLabel(cfg, label.text);
+    const boxFor = (p: Point, align: CanvasTextAlign) => {
+      const x = align === "center" ? p.x - w / 2 : p.x + 5;
+      return { x, y: p.y - h / 2, w, h };
+    };
+    const onScreen = (b: { x: number; y: number; w: number; h: number }) =>
+      b.x >= 6 && b.x + b.w <= this.w - 6 && b.y >= 6 && b.y + b.h <= this.h - 6;
+    const candidates: { p: Point; align: CanvasTextAlign }[] = [];
+    if (label.align === "center") candidates.unshift({ p: label.p, align: "center" });
+    for (const r of [10, 18, 28, 40, 54, 72]) {
+      candidates.push(
+        { p: { x: label.p.x + r, y: label.p.y - r * 0.65 }, align: "left" },
+        { p: { x: label.p.x + r, y: label.p.y + r * 0.65 }, align: "left" },
+        { p: { x: label.p.x - w - r, y: label.p.y - r * 0.65 }, align: "left" },
+        { p: { x: label.p.x - w - r, y: label.p.y + r * 0.65 }, align: "left" },
+        { p: { x: label.p.x, y: label.p.y - r }, align: "center" },
+        { p: { x: label.p.x, y: label.p.y + r }, align: "center" },
+      );
+    }
+    for (const c of candidates) {
+      const box = boxFor(c.p, c.align);
+      if (onScreen(box) && !this.collides(box)) {
+        this.placedBoxes.push(box);
+        return c;
+      }
+    }
+    return label.priority >= 6 ? this.placeSkyLabelAtEdge(label, w, h) : null;
+  }
+
+  private placeSkyLabelAtEdge(label: SkyLabel, w: number, h: number): { p: Point; align: CanvasTextAlign } | null {
+    const edgeCandidates = [
+      { p: { x: Math.min(label.p.x + 84, this.w - 11 - w), y: label.p.y - 44 }, align: "left" as const },
+      { p: { x: Math.min(label.p.x + 84, this.w - 11 - w), y: label.p.y + 44 }, align: "left" as const },
+      { p: { x: Math.max(6, label.p.x - w - 84), y: label.p.y - 44 }, align: "left" as const },
+      { p: { x: Math.max(6, label.p.x - w - 84), y: label.p.y + 44 }, align: "left" as const },
+    ];
+    for (const c of edgeCandidates) {
+      const p = {
+        x: c.p.x,
+        y: Math.max(6 + h / 2, Math.min(c.p.y, this.h - 6 - h / 2)),
+      };
+      const box = { x: p.x + 5, y: p.y - h / 2, w, h };
+      if (!this.collides(box)) {
+        this.placedBoxes.push(box);
+        return { p, align: c.align };
+      }
+    }
+    return null;
+  }
+
+  private skyLabel(
+    p: Point,
+    text: string,
+    cfg: Config,
+    alpha: number,
+    color = "#AEB6C6",
+    align: CanvasTextAlign = "left",
+  ): void {
     const ctx = this.ctx;
     this.withLabelRotation(cfg, p.x, p.y, () => {
       ctx.save();
       ctx.font = `300 10px ${cfg.fonts.label}`;
       ctx.fillStyle = color;
       ctx.globalAlpha = alpha;
-      ctx.textAlign = "left";
+      ctx.textAlign = align;
       ctx.textBaseline = "middle";
       try {
         ctx.letterSpacing = "1px";
       } catch {
         /* noop */
       }
-      ctx.fillText(text, p.x + 5, p.y);
+      ctx.fillText(text, p.x + (align === "left" ? 5 : 0), p.y);
       try {
         ctx.letterSpacing = "0px";
       } catch {
@@ -745,7 +884,6 @@ export class Renderer {
         : cfg.labelDensity === "nearestN"
           ? cfg.nearestN
           : 1;
-    this.placedBoxes = [];
     for (let i = 0; i < Math.min(limit, nearestFirst.length); i++) {
       // Nearest labels brightest; gently dim further ones (but keep readable).
       const prom = 1 - i / Math.max(1, nearestFirst.length);

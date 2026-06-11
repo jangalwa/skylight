@@ -32,6 +32,7 @@ export interface Tle {
 export interface Sky {
   sun?: SkyBody;
   moon?: SkyBody;
+  planets: SkyBody[];
   stars: SkyBody[];
   sats: SkyBody[];
 }
@@ -39,6 +40,7 @@ export interface Sky {
 export interface SkyOpts {
   sun: boolean;
   moon: boolean;
+  planets: boolean;
   stars: boolean;
   satellites: boolean;
   magLimit: number;
@@ -90,7 +92,7 @@ function getSatrec(tle: Tle): satellite.SatRec | null {
 
 export function computeSky(date: Date, latDeg: number, lonDeg: number, o: SkyOpts): Sky {
   const observer = new Astronomy.Observer(latDeg, lonDeg, 0);
-  const sky: Sky = { stars: [], sats: [] };
+  const sky: Sky = { planets: [], stars: [], sats: [] };
 
   if (o.sun) {
     const { az, alt } = bodyAltAz(Astronomy.Body.Sun, date, observer);
@@ -101,6 +103,22 @@ export function computeSky(date: Date, latDeg: number, lonDeg: number, o: SkyOpt
     const illum = Astronomy.Illumination(Astronomy.Body.Moon, date);
     const phase = Astronomy.MoonPhase(date); // 0..360, 180 = full
     sky.moon = { kind: "moon", az, alt, illum: illum.phase_fraction, waning: phase > 180 };
+  }
+  if (o.planets) {
+    const planets: [string, Astronomy.Body][] = [
+      ["Mercury", Astronomy.Body.Mercury],
+      ["Venus", Astronomy.Body.Venus],
+      ["Mars", Astronomy.Body.Mars],
+      ["Jupiter", Astronomy.Body.Jupiter],
+      ["Saturn", Astronomy.Body.Saturn],
+      ["Uranus", Astronomy.Body.Uranus],
+      ["Neptune", Astronomy.Body.Neptune],
+    ];
+    for (const [name, body] of planets) {
+      const { az, alt } = bodyAltAz(body, date, observer);
+      if (alt < -2) continue;
+      sky.planets.push({ kind: "star", name, az, alt });
+    }
   }
   if (o.stars) {
     const lst = Astronomy.SiderealTime(date) + lonDeg / 15; // local sidereal hours
